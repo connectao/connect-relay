@@ -26,6 +26,10 @@ services:
       POE_READ_NODES: "${POE_READ_NODES:-https://au.connectao.xyz:32178}"
       POE_SPKI_PINS: "${POE_SPKI_PINS:-}"
       MAX_POE_DB_CACHE: "${MAX_POE_DB_CACHE:-1000000}"
+      # Scaling note: 1 CPU / 1Gi RAM handles up to 5,000 concurrent WSS clients (~20k-50k total users).
+      # Raise RAM + MAX_WS_CLIENTS (e.g. 20000) and ulimit -n 65536 for higher-traffic nodes.
+      MAX_WS_CLIENTS: "${MAX_WS_CLIENTS:-5000}"
+      MAX_WS_PER_KEY: "${MAX_WS_PER_KEY:-8}"
       SQLITE_PATH: "/data/relay.db"
       MESSAGE_TTL_MS: "${MESSAGE_TTL_MS:-1209600000}"
       MAX_INBOX_PER_USER: "${MAX_INBOX_PER_USER:-500}"
