@@ -1,0 +1,10 @@
+# Example Caddy reverse proxy config for a Community Relay Node (automatic Let's Encrypt HTTPS + WSS)
+relay.example.com {
+    reverse_proxy 127.0.0.1:8080
+}
+
+# Example routing rule when co-located behind the Australia Akash HyperBEAM Caddy proxy:
+# (Forward /relay/* to the local connect-chat-relay container without touching HyperBEAM routes)
+# handle_path /relay/* {
+#     reverse_proxy 127.0.0.1:8080
+# }

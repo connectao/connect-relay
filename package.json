@@ -1,0 +1,18 @@
+{
+  "name": "connect-chat-relay",
+  "version": "3.2.0",
+  "description": "Off-chain WebSocket/REST chat relay and store-and-forward inbox for Connect, verified against AO HyperBEAM Proof of Encounter.",
+  "type": "module",
+  "main": "src/server.js",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test test/*.test.js",
+    "register-node": "node src/register-node.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

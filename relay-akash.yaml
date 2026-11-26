@@ -1,0 +1,74 @@
+﻿---
+version: "2.0"
+
+# Connect Relay Node for Akash Network (ghcr.io/connectao/connect-relay:latest, amd64 + arm64)
+#
+# IMPORTANT â€” HTTPS/WSS Requirement for Public Nodes:
+# Connect Android clients reject plain http:// relay URLs and verify system CA
+# certificates for community nodes. Front this deployment with a valid HTTPS/WSS
+# domain (e.g., direct Let's Encrypt TLS via Caddy reverse proxy or Akash TLS
+# ingress) and set PUBLIC_URL to that https:// address before registering.
+#
+# Storage note:
+# The container entrypoint automatically prepares /data ownership on persistent
+# beta3 volumes and immediately drops privileges to the non-root `node` user.
+
+services:
+  connect-relay:
+    image: ghcr.io/connectao/connect-relay:latest
+    expose:
+      - port: 8080
+        as: 80
+        to:
+          - global: true
+    env:
+      - NODE_OPTIONS=--max-old-space-size=768
+      - PORT=8080
+      - HOST=0.0.0.0
+      - NODE_ID=connect-eu-1
+      - REGION=EU
+      - PUBLIC_URL=https://relay.example.com
+      - BANNER_IMAGE_URL=
+      - BANNER_CLICK_URL=
+      - POE_PROCESS_ID=u_Sg9FMNNiwQjwjsW2Dkw1KSzbguJb_ta8FPrdpxkZM
+      # Comma-separated HyperBEAM read nodes (ordered failover with 30s cooldown)
+      - POE_READ_NODES=https://au.connectao.xyz:32178
+      - POE_SPKI_PINS=
+      - MAX_POE_DB_CACHE=1000000
+      - SQLITE_PATH=/data/relay.db
+      - TRUST_PROXY=true
+    params:
+      storage:
+        data:
+          mount: /data
+          readOnly: false
+
+profiles:
+  compute:
+    connect-relay:
+      resources:
+        cpu:
+          units: 1
+        memory:
+          size: 1Gi
+        storage:
+          - size: 256Mi
+          - name: data
+            size: 2Gi
+            attributes:
+              persistent: true
+              class: beta3
+  placement:
+    akash:
+      attributes:
+        host: akash
+      pricing:
+        connect-relay:
+          denom: uakt
+          amount: 1000
+
+deployment:
+  connect-relay:
+    akash:
+      profile: connect-relay
+      count: 1

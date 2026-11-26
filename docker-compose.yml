@@ -1,0 +1,44 @@
+﻿# Connect Relay Node (pre-built multi-arch Docker image: linux/amd64 + linux/arm64)
+# Pure HyperBEAM PoE reader with ordered multi-node failover (POE_READ_NODES).
+# Co-located beside local HyperBEAM: set POE_READ_NODES=http://127.0.0.1:8734
+
+services:
+  connect-relay:
+    image: ghcr.io/connectao/connect-relay:latest
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: connect-relay
+    restart: unless-stopped
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:${PORT:-8080}:8080"
+    environment:
+      NODE_ENV: "production"
+      NODE_OPTIONS: "${NODE_OPTIONS:---max-old-space-size=768}"
+      PORT: "8080"
+      HOST: "0.0.0.0"
+      NODE_ID: "${NODE_ID:-connect-eu-1}"
+      REGION: "${REGION:-EU}"
+      PUBLIC_URL: "${PUBLIC_URL:-}"
+      BANNER_IMAGE_URL: "${BANNER_IMAGE_URL:-}"
+      BANNER_CLICK_URL: "${BANNER_CLICK_URL:-}"
+      POE_PROCESS_ID: "${POE_PROCESS_ID:-u_Sg9FMNNiwQjwjsW2Dkw1KSzbguJb_ta8FPrdpxkZM}"
+      POE_READ_NODES: "${POE_READ_NODES:-https://au.connectao.xyz:32178}"
+      POE_SPKI_PINS: "${POE_SPKI_PINS:-}"
+      MAX_POE_DB_CACHE: "${MAX_POE_DB_CACHE:-1000000}"
+      SQLITE_PATH: "/data/relay.db"
+      MESSAGE_TTL_MS: "${MESSAGE_TTL_MS:-1209600000}"
+      MAX_INBOX_PER_USER: "${MAX_INBOX_PER_USER:-500}"
+      MAX_PAYLOAD_BYTES: "${MAX_PAYLOAD_BYTES:-8192}"
+      RATE_LIMIT_PER_MIN: "${RATE_LIMIT_PER_MIN:-120}"
+      TRUST_PROXY: "${TRUST_PROXY:-true}"
+    volumes:
+      - connect_relay_data:/data
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  connect_relay_data:

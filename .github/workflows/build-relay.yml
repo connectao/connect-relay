@@ -1,0 +1,64 @@
+﻿name: Build & Push ConnectAO Relay Image (GHCR)
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  test-and-push:
+    name: Test, build, and push connect-relay
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Verify syntax and run relay unit tests
+        run: |
+          sed 's/\r$//' docker-entrypoint.sh | sh -n
+          npm install --no-audit --no-fund
+          node --check src/config.js
+          node --check src/crypto.js
+          node --check src/httpClient.js
+          node --check src/store.js
+          node --check src/verifier.js
+          node --check src/server.js
+          node --check src/register-node.js
+          node --test test/relay.test.js
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up QEMU (multi-arch arm64 + amd64)
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and push multi-arch image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ghcr.io/connectao/connect-relay:latest
+            ghcr.io/connectao/connect-relay:v3.3
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
