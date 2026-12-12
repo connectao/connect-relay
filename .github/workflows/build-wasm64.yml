@@ -1,0 +1,108 @@
+name: Build ConnectAO v3.5 AOS WASM64 + C libsecp256k1
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "wasm-module/**"
+      - ".github/workflows/build-wasm64.yml"
+
+jobs:
+  build-wasm64:
+    runs-on: ubuntu-latest
+    container:
+      image: p3rmaw3b/ao:0.1.5
+    steps:
+      - name: Checkout connect-relay
+        uses: actions/checkout@v4
+
+      - name: Fetch pinned bitcoin-core/secp256k1 v0.6.0 & permaweb/aos (main)
+        run: |
+          set -euo pipefail
+          apt-get update -qq && apt-get install -y -qq cmake git >/dev/null
+          git clone --depth 1 --branch v0.6.0 https://github.com/bitcoin-core/secp256k1.git /tmp/secp256k1
+          git clone --depth 1 --branch main https://github.com/permaweb/aos.git /tmp/aos
+
+      - name: Run native C + Lua unit tests for connect_crypto + libsecp256k1
+        run: |
+          set -euo pipefail
+          cmake -S /tmp/secp256k1 -B /tmp/secp256k1-native-build \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DSECP256K1_BUILD_TESTS=OFF \
+            -DSECP256K1_BUILD_EXHAUSTIVE_TESTS=OFF \
+            -DSECP256K1_BUILD_BENCHMARK=OFF \
+            -DSECP256K1_BUILD_CTIME_TESTS=OFF \
+            -DSECP256K1_ENABLE_MODULE_ECDH=OFF \
+            -DSECP256K1_ENABLE_MODULE_RECOVERY=OFF \
+            -DSECP256K1_ENABLE_MODULE_SCHNORRSIG=OFF \
+            -DSECP256K1_ENABLE_MODULE_EXTRAKEYS=OFF \
+            -DSECP256K1_ENABLE_MODULE_ELLSWIFT=OFF \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build /tmp/secp256k1-native-build -j$(nproc)
+          SECP_NATIVE_LIB=$(find /tmp/secp256k1-native-build -name 'libsecp256k1.a' | head -n 1)
+          gcc -O2 -Wall -Wextra \
+            -I/usr/local/include -I/tmp/secp256k1/include \
+            "$GITHUB_WORKSPACE/wasm-module/src/connect_crypto.c" \
+            "$GITHUB_WORKSPACE/wasm-module/test/verify_test.c" \
+            "$SECP_NATIVE_LIB" \
+            -L/usr/local/lib -llua -lm -ldl \
+            -o /tmp/verify_test
+          /tmp/verify_test
+
+      - name: Compile libsecp256k1 & connect_crypto for WASM64 (emcc MEMORY64=1)
+        run: |
+          set -euo pipefail
+          emcmake cmake -S /tmp/secp256k1 -B /tmp/secp256k1-wasm64-build \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DSECP256K1_BUILD_TESTS=OFF \
+            -DSECP256K1_BUILD_EXHAUSTIVE_TESTS=OFF \
+            -DSECP256K1_BUILD_BENCHMARK=OFF \
+            -DSECP256K1_BUILD_CTIME_TESTS=OFF \
+            -DSECP256K1_ENABLE_MODULE_ECDH=OFF \
+            -DSECP256K1_ENABLE_MODULE_RECOVERY=OFF \
+            -DSECP256K1_ENABLE_MODULE_SCHNORRSIG=OFF \
+            -DSECP256K1_ENABLE_MODULE_EXTRAKEYS=OFF \
+            -DSECP256K1_ENABLE_MODULE_ELLSWIFT=OFF \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_FLAGS="-O3 -s WASM=1 -s MEMORY64=1 -s SUPPORT_LONGJMP=1"
+          cmake --build /tmp/secp256k1-wasm64-build -j$(nproc)
+
+          SECP_WASM_LIB=$(find /tmp/secp256k1-wasm64-build -name 'libsecp256k1.a' | head -n 1)
+          mkdir -p /tmp/aos-build/libs
+          cp -r /tmp/aos/process/* /tmp/aos-build/
+          rm -rf /tmp/aos-build/test /tmp/aos-build/docs /tmp/aos-build/package.json /tmp/aos-build/README.md /tmp/aos-build/*.md /tmp/aos-build/repl.js
+          cp "$GITHUB_WORKSPACE/wasm-module/config.yml" /tmp/aos-build/config.yml
+          cp "$SECP_WASM_LIB" /tmp/aos-build/libs/libsecp256k1.a
+
+          emcc -O3 -s WASM=1 -s MEMORY64=1 -s SUPPORT_LONGJMP=1 \
+            -I/lua-5.3.4/src -I/tmp/secp256k1/include \
+            -c "$GITHUB_WORKSPACE/wasm-module/src/connect_crypto.c" \
+            -o /tmp/connect_crypto.o
+          emar rcs /tmp/aos-build/libs/connect_crypto.a /tmp/connect_crypto.o
+
+          echo "=== Verifying luaopen_connect_crypto symbol ==="
+          /emsdk/upstream/bin/llvm-nm /tmp/aos-build/libs/connect_crypto.a | grep luaopen_connect_crypto
+
+      - name: Build AOS WASM64 module with ao-build-module
+        run: |
+          set -euo pipefail
+          rm -rf /src/*
+          cp -r /tmp/aos-build/* /src/
+          cd /src
+          ao-build-module
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          cp /src/process.wasm "$GITHUB_WORKSPACE/dist/ConnectAO-v3.5-wasm64.wasm"
+          cd "$GITHUB_WORKSPACE/dist"
+          sha256sum ConnectAO-v3.5-wasm64.wasm > SHA256SUMS.txt
+          ls -lh ConnectAO-v3.5-wasm64.wasm
+          cat SHA256SUMS.txt
+
+      - name: Upload ConnectAO v3.5 WASM64 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ConnectAO-v3.5-wasm64
+          path: |
+            dist/ConnectAO-v3.5-wasm64.wasm
+            dist/SHA256SUMS.txt
+          retention-days: 90
