@@ -61,19 +61,36 @@ jobs:
           AOS_DIR="$GITHUB_WORKSPACE/deps/aos"
           PURE_FLAGS="-O3 -s WASM=1 -s MEMORY64=1 -s SUPPORT_LONGJMP=wasm -fwasm-exceptions"
 
-          # 1. Recompile Lua 5.3.4 cleanly with WASM-native exceptions (zero JS invoke_* / throw_longjmp)
+          # 1. Recompile Lua 5.3.4 cleanly with WASM-native exceptions + bit32 (LUA_COMPAT_5_2)
           mkdir -p /tmp/lua-pure
           cp -r /lua-5.3.4/src/* /tmp/lua-pure/
           rm -f /tmp/lua-pure/*.o /tmp/lua-pure/*.a /tmp/lua-pure/lua /tmp/lua-pure/luac
           cd /tmp/lua-pure
+          LUA_PURE_FLAGS="$PURE_FLAGS -DLUA_COMPAT_5_2 -DLUA_USE_C89"
           for f in lapi.c lcode.c lctype.c ldebug.c ldo.c ldump.c lfunc.c lgc.c llex.c \
                    lmem.c lobject.c lopcodes.c lparser.c lstate.c lstring.c ltable.c \
                    ltm.c lundump.c lvm.c lzio.c lauxlib.c lbaselib.c lbitlib.c lcorolib.c \
                    ldblib.c liolib.c lmathlib.c loslib.c lstrlib.c ltablib.c lutf8lib.c \
                    loadlib.c linit.c; do
-            emcc $PURE_FLAGS -c "$f" -o "${f%.c}.o"
+            emcc $LUA_PURE_FLAGS -c "$f" -o "${f%.c}.o"
           done
           emar rcs /tmp/liblua_pure.a *.o
+          /emsdk/upstream/bin/llvm-nm /tmp/liblua_pure.a | grep -q luaopen_bit32
+
+          # 1b. Pure-WASI stubs for unused POSIX/Emscripten env imports (zero env.* imports in HyperBEAM!)
+          cat <<'EOF' > /tmp/wasi_stubs.c
+          #include <stddef.h>
+          #include <stdint.h>
+          #include <errno.h>
+          __attribute__((weak)) void emscripten_notify_memory_growth(size_t idx) { (void)idx; }
+          __attribute__((weak)) int _emscripten_system(const char *cmd) { (void)cmd; return -1; }
+          __attribute__((weak)) int __syscall_dup3(int a, int b, int c) { (void)a; (void)b; (void)c; return -ENOSYS; }
+          __attribute__((weak)) int __syscall_unlinkat(int a, intptr_t b, int c) { (void)a; (void)b; (void)c; return -ENOSYS; }
+          __attribute__((weak)) int __syscall_rmdir(intptr_t a) { (void)a; return -ENOSYS; }
+          __attribute__((weak)) int __syscall_renameat(int a, intptr_t b, int c, intptr_t d) { (void)a; (void)b; (void)c; (void)d; return -ENOSYS; }
+          __attribute__((weak)) intptr_t __syscall_readlinkat(int a, intptr_t b, intptr_t c, size_t d) { (void)a; (void)b; (void)c; (void)d; return -ENOSYS; }
+          EOF
+          emcc $PURE_FLAGS -c /tmp/wasi_stubs.c -o /tmp/wasi_stubs.o
 
           # 2. Compile bitcoin-core/secp256k1 v0.6.0 for Pure-WASI WASM64
           SECP_WASM_FLAGS="$PURE_FLAGS -I$SECP_DIR/include -I$SECP_DIR/src -DECMULT_WINDOW_SIZE=15 -DCOMB_BLOCKS=43 -DCOMB_TEETH=6"
@@ -141,6 +158,7 @@ jobs:
             -s EXPORTED_FUNCTIONS='["_malloc","_main","_handle"]' \
             -I/lua-5.3.4/src \
             /tmp/compile.c \
+            /tmp/wasi_stubs.o \
             /tmp/liblua_pure.a \
             /tmp/connect_crypto_pure.a \
             /tmp/libsecp256k1_pure.a \
@@ -152,24 +170,106 @@ jobs:
           ls -lh ConnectAO-v3.5-wasm64.wasm
           cat SHA256SUMS.txt
 
-          # Verify pure-WASI HyperBEAM compatibility (zero asyncify/weavedrive/JS throw_longjmp)
-          node --experimental-wasm-memory64 -e "
-            const fs = require('fs');
-            const buf = fs.readFileSync('ConnectAO-v3.5-wasm64.wasm');
-            const mod = new WebAssembly.Module(buf);
-            const exps = WebAssembly.Module.exports(mod).map(e => e.name);
-            const imps = WebAssembly.Module.imports(mod).map(i => i.module + '.' + i.name);
-            console.log('EXPORTS (' + exps.length + '):', exps.join(', '));
-            console.log('IMPORTS (' + imps.length + '):', imps.join(', '));
-            for (const req of ['memory', 'handle', 'malloc']) {
-              if (!exps.includes(req)) throw new Error('Missing export: ' + req);
-            }
-            for (const bad of ['asyncify', 'weavedrive', 'throw_longjmp', 'invoke_']) {
-              const hit = [...exps, ...imps].find(x => x.includes(bad));
-              if (hit) throw new Error('Forbidden Emscripten JS symbol found: ' + hit);
-            }
-            console.log('PURE-WASI HYPERBEAM CHECK PASSED!');
-          "
+          # Verify pure-WASI HyperBEAM compatibility AND live-execute handle() + connect_crypto + secp256k1!
+          node --experimental-wasm-memory64 - <<'NODE'
+          const fs = require("fs");
+          const crypto = require("crypto");
+          const buf = fs.readFileSync("ConnectAO-v3.5-wasm64.wasm");
+          const mod = new WebAssembly.Module(buf);
+          const exps = WebAssembly.Module.exports(mod).map(e => e.name);
+          const imps = WebAssembly.Module.imports(mod).map(i => i.module + "." + i.name);
+          console.log("EXPORTS (" + exps.length + "):", exps.join(", "));
+          console.log("IMPORTS (" + imps.length + "):", imps.join(", "));
+          for (const req of ["memory", "handle", "malloc"]) {
+            if (!exps.includes(req)) throw new Error("Missing export: " + req);
+          }
+          const nonWasi = imps.filter(x => !x.startsWith("wasi_snapshot_preview1."));
+          if (nonWasi.length > 0) {
+            throw new Error("Non-WASI imports found (HyperBEAM dev_wasi only supports wasi_snapshot_preview1): " + nonWasi.join(", "));
+          }
+          let inst;
+          const wasi = {
+            clock_time_get: (id, prec, outPtr) => {
+              const dv = new DataView(inst.exports.memory.buffer);
+              dv.setBigUint64(Number(outPtr), BigInt(Date.now()) * 1000000n, true);
+              return 0;
+            },
+            fd_write: (fd, iovs, len, nwritten) => {
+              const dv = new DataView(inst.exports.memory.buffer);
+              let total = 0n;
+              for (let i = 0; i < Number(len); i++) {
+                const ptr = Number(dv.getBigUint64(Number(iovs) + i * 16, true));
+                const blen = Number(dv.getBigUint64(Number(iovs) + i * 16 + 8, true));
+                process.stdout.write("[WASM] " + Buffer.from(inst.exports.memory.buffer, ptr, blen).toString("utf8"));
+                total += BigInt(blen);
+              }
+              dv.setBigUint64(Number(nwritten), total, true);
+              return 0;
+            },
+            fd_read: () => 0,
+            fd_close: () => 0,
+            fd_seek: () => 0,
+            proc_exit: (c) => { throw new Error("WASM proc_exit(" + c + ")"); },
+            environ_sizes_get: (c, s) => {
+              const dv = new DataView(inst.exports.memory.buffer);
+              dv.setBigUint64(Number(c), 0n, true);
+              dv.setBigUint64(Number(s), 0n, true);
+              return 0;
+            },
+            environ_get: () => 0
+          };
+          inst = new WebAssembly.Instance(mod, { wasi_snapshot_preview1: wasi });
+          const writeStr = (s) => {
+            const bytes = Buffer.from(s + "\0", "utf8");
+            const ptr = inst.exports.malloc(BigInt(bytes.length));
+            new Uint8Array(inst.exports.memory.buffer, Number(ptr), bytes.length).set(bytes);
+            return ptr;
+          };
+          const readStr = (ptr) => {
+            const u8 = new Uint8Array(inst.exports.memory.buffer);
+            let end = Number(ptr);
+            while (u8[end] !== 0) end++;
+            return Buffer.from(u8.subarray(Number(ptr), end)).toString("utf8");
+          };
+          // Generate real secp256k1 signature to verify inside WASM64 C libsecp256k1!
+          const ecdh = crypto.createECDH("secp256k1");
+          ecdh.generateKeys();
+          const pkHex = ecdh.getPublicKey("hex", "compressed");
+          const der = Buffer.concat([
+            Buffer.from("30740201010420", "hex"), ecdh.getPrivateKey(),
+            Buffer.from("a00706052b8104000aa144034200", "hex"), ecdh.getPublicKey()
+          ]);
+          const keyObj = crypto.createPrivateKey({ key: der, format: "der", type: "sec1" });
+          const testMsg = "ConnectAO-v3.5-WASM64-CI-Test";
+          const goodSig = crypto.sign("sha256", Buffer.from(testMsg), { key: keyObj, dsaEncoding: "ieee-p1363" }).toString("hex");
+          const badSig = (goodSig.startsWith("00") ? "ff" : "00") + goodSig.slice(2);
+
+          const luaExpr = [
+            'local cc = require("connect_crypto")',
+            'local okT, ag = cc.check_time_window(1797081722459, 1797081724459, 2000)',
+            'local badT = cc.check_time_window(1797081722459, 1797081724460, 2000)',
+            'local okS = cc.verify_secp256k1("' + pkHex + '", "' + testMsg + '", "' + goodSig + '")',
+            'local badS = cc.verify_secp256k1("' + pkHex + '", "' + testMsg + '", "' + badSig + '")',
+            'return cc.version() .. "|" .. cc.sha256("abc") .. "|" .. tostring(okT) .. "|" .. tostring(badT) .. "|" .. tostring(okS) .. "|" .. tostring(badS) .. "|" .. tostring(ag)'
+          ].join("\n");
+
+          const msgPtr = writeStr(JSON.stringify({
+            Id: "ci-eval-1", From: "ci-owner", Owner: "ci-owner", Target: "ci-proc", Action: "Eval",
+            Data: luaExpr, Tags: [{ name: "Action", value: "Eval" }], Timestamp: 1797081722459
+          }));
+          const envPtr = writeStr(JSON.stringify({
+            Process: { Id: "ci-proc", Owner: "ci-owner", Tags: [{ name: "Name", value: "ConnectAO" }] }
+          }));
+          const t0 = Date.now();
+          const resJson = readStr(inst.exports.handle(msgPtr, envPtr));
+          const dt = Date.now() - t0;
+          console.log("WASM64 handle() elapsed:", dt + "ms | response:", resJson);
+          const expected = "ConnectAO v3.5|ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad|true|false|true|false|1797081722459";
+          if (!resJson.includes(expected)) {
+            throw new Error("handle() output mismatch! Expected substring: " + expected);
+          }
+          console.log("PURE-WASI HYPERBEAM + LIVE SECP256K1 EXECUTION CHECK PASSED!");
+          NODE
 
       - name: Upload ConnectAO v3.5 WASM64 artifact
         uses: actions/upload-artifact@v4
