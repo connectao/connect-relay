@@ -1,8 +1,8 @@
 # ConnectAO v3.5 — AOS WASM64 + C libsecp256k1 Module Configuration
-# Sized cleanly for 4 GB RAM HyperBEAM nodes (64 MB initial, grows on demand up to 1 GB).
+# Aligned with .github/workflows/build-wasm64.yml (8 MB stack, 16 MB initial, grows up to 1 GB).
 target: 64
-stack_size: 33554432
-initial_memory: 67108864
+stack_size: 8388608
+initial_memory: 16777216
 maximum_memory: 1073741824
 keep_js: false
 extra_compile_args:

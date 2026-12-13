@@ -176,7 +176,11 @@ static int verify_secp256k1_raw(
   if (!decode_hex(pk_hex, pk_hex_len, pk_bytes, sizeof(pk_bytes), &pk_len)) {
     return 0;
   }
-  if (pk_len != 33 && pk_len != 65) {
+  if (pk_len == 33) {
+    if (pk_bytes[0] != 0x02 && pk_bytes[0] != 0x03) return 0;
+  } else if (pk_len == 65) {
+    if (pk_bytes[0] != 0x04) return 0;
+  } else {
     return 0;
   }
 
@@ -185,7 +189,10 @@ static int verify_secp256k1_raw(
   if (!decode_hex(sig_hex, sig_hex_len, sig_bytes, sizeof(sig_bytes), &sig_len)) {
     return 0;
   }
-  if (sig_len != 64 && sig_len != 65) {
+  if (sig_len == 65) {
+    uint8_t v = sig_bytes[64];
+    if (v != 0 && v != 1 && v != 27 && v != 28) return 0;
+  } else if (sig_len != 64) {
     return 0;
   }
 
@@ -211,9 +218,14 @@ static int verify_secp256k1_raw(
 /* =========================================================================
  * Lua 5.3 Bindings
  * ========================================================================= */
+_Static_assert(sizeof(lua_Integer) == 8, "64-bit lua_Integer required");
+
 static int l_sha256(lua_State *L) {
+  if (lua_type(L, 1) != LUA_TSTRING) {
+    return luaL_argerror(L, 1, "string expected");
+  }
   size_t len = 0;
-  const char *msg = luaL_checklstring(L, 1, &len);
+  const char *msg = lua_tolstring(L, 1, &len);
   uint8_t digest[32];
   char hex[65];
   connect_sha256_bytes((const uint8_t *)msg, len, digest);
@@ -223,7 +235,7 @@ static int l_sha256(lua_State *L) {
 }
 
 static int l_verify_secp256k1_digest(lua_State *L) {
-  if (!lua_isstring(L, 1) || !lua_isstring(L, 2) || !lua_isstring(L, 3)) {
+  if (lua_type(L, 1) != LUA_TSTRING || lua_type(L, 2) != LUA_TSTRING || lua_type(L, 3) != LUA_TSTRING) {
     lua_pushboolean(L, 0);
     return 1;
   }
@@ -245,7 +257,7 @@ static int l_verify_secp256k1_digest(lua_State *L) {
 }
 
 static int l_verify_secp256k1(lua_State *L) {
-  if (!lua_isstring(L, 1) || !lua_isstring(L, 2) || !lua_isstring(L, 3)) {
+  if (lua_type(L, 1) != LUA_TSTRING || lua_type(L, 2) != LUA_TSTRING || lua_type(L, 3) != LUA_TSTRING) {
     lua_pushboolean(L, 0);
     return 1;
   }
@@ -267,7 +279,7 @@ static int parse_int64_arg(lua_State *L, int idx, int64_t *out) {
     *out = (int64_t)lua_tointeger(L, idx);
     return 1;
   }
-  if (lua_isnumber(L, idx)) {
+  if (lua_type(L, idx) == LUA_TNUMBER) {
     double d = (double)lua_tonumber(L, idx);
     if (!isfinite(d) || d < 0.0 || d > 9.0e15) return 0;
     *out = (int64_t)floor(d);
@@ -278,8 +290,8 @@ static int parse_int64_arg(lua_State *L, int idx, int64_t *out) {
 
 /*
  * check_time_window(ts_a, ts_b, max_drift_ms) -> (ok_bool, agreed_ts_int)
- * Deterministic 64-bit integer drift check: both timestamps must be positive
- * epoch-ms values (year >= 2024) and |ts_a - ts_b| <= max_drift_ms.
+ * Deterministic 64-bit integer drift check: both timestamps must lie in
+ * [2024-01-01T00:00:00Z, 2100-01-01T00:00:00Z] and |ts_a - ts_b| <= max_drift_ms.
  */
 static int l_check_time_window(lua_State *L) {
   int64_t ts_a = 0, ts_b = 0, max_drift = 2000;
@@ -296,9 +308,11 @@ static int l_check_time_window(lua_State *L) {
     }
   }
 
-  /* Minimum valid epoch-ms: 2024-01-01T00:00:00Z = 1704067200000 */
+  /* Valid epoch-ms range: [2024-01-01, 2100-01-01] */
   const int64_t MIN_VALID_EPOCH_MS = 1704067200000LL;
-  if (ts_a < MIN_VALID_EPOCH_MS || ts_b < MIN_VALID_EPOCH_MS) {
+  const int64_t MAX_VALID_EPOCH_MS = 4102444800000LL;
+  if (ts_a < MIN_VALID_EPOCH_MS || ts_b < MIN_VALID_EPOCH_MS ||
+      ts_a > MAX_VALID_EPOCH_MS || ts_b > MAX_VALID_EPOCH_MS) {
     lua_pushboolean(L, 0);
     lua_pushinteger(L, 0);
     return 2;

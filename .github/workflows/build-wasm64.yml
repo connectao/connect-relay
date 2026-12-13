@@ -90,7 +90,7 @@ jobs:
           __attribute__((weak)) int __syscall_unlinkat(int a, intptr_t b, int c) { (void)a; (void)b; (void)c; return -ENOSYS; }
           __attribute__((weak)) int __syscall_rmdir(intptr_t a) { (void)a; return -ENOSYS; }
           __attribute__((weak)) int __syscall_renameat(int a, intptr_t b, int c, intptr_t d) { (void)a; (void)b; (void)c; (void)d; return -ENOSYS; }
-          __attribute__((weak)) intptr_t __syscall_readlinkat(int a, intptr_t b, intptr_t c, size_t d) { (void)a; (void)b; (void)c; (void)d; return -ENOSYS; }
+          __attribute__((weak)) int __syscall_readlinkat(int a, intptr_t b, intptr_t c, size_t d) { (void)a; (void)b; (void)c; (void)d; return -ENOSYS; }
           EOF
           emcc $PURE_FLAGS -c /tmp/wasi_stubs.c -o /tmp/wasi_stubs.o
 
@@ -257,10 +257,11 @@ jobs:
 
           const msgPtr = writeStr(JSON.stringify({
             Id: "ci-eval-1", From: "ci-owner", Owner: "ci-owner", Target: "ci-proc", Action: "Eval",
+            Module: "ci-mod", "Block-Height": 1,
             Data: luaExpr, Tags: [{ name: "Action", value: "Eval" }], Timestamp: 1797081722459
           }));
           const envPtr = writeStr(JSON.stringify({
-            Process: { Id: "ci-proc", Owner: "ci-owner", Tags: [{ name: "Name", value: "ConnectAO" }] }
+            Process: { Id: "ci-proc", Owner: "ci-owner", Module: "ci-mod", Tags: [{ name: "Name", value: "ConnectAO" }, { name: "Module", value: "ci-mod" }] }
           }));
           const t0 = Date.now();
           const resJson = readStr(inst.exports.handle(msgPtr, envPtr));
