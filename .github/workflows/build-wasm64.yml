@@ -136,6 +136,24 @@ jobs:
           c_program = inject_lua_files(definition, c_program, injected_lua)
           c_program = load_libraries(config, definition, c_program, link_libs, c_srcs, injected_lua, dep_libs)
           c_program = c_program.replace('__INJECT_LUA_FILES__', '\n'.join(injected_lua))
+
+          # Guarantee connect_crypto is registered directly inside handle()'s Lua state init
+          # (HyperBEAM dev_wasm invokes handle() directly without calling main()/_start()!).
+          import re
+          def inject_open(m):
+              var = m.group(1)
+              return (
+                  m.group(0) + '\n'
+                  '  {\n'
+                  '    extern int luaopen_connect_crypto(lua_State *L);\n'
+                  f'    luaL_requiref({var}, "connect_crypto", luaopen_connect_crypto, 1);\n'
+                  f'    lua_pop({var}, 1);\n'
+                  '  }\n'
+              )
+          c_program, n_sub = re.subn(r'luaL_openlibs\s*\(\s*([A-Za-z0-9_]+)\s*\)\s*;', inject_open, c_program)
+          print('Injected luaL_requiref(connect_crypto) after luaL_openlibs count:', n_sub)
+          assert n_sub >= 1, 'Failed to locate luaL_openlibs(...) in /opt/main.c!'
+
           with open('/tmp/compile.c', 'w') as out:
               out.write(c_program)
           print('Generated /tmp/compile.c bytes:', len(c_program))
