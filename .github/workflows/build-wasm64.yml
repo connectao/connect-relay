@@ -261,7 +261,16 @@ jobs:
             Data: luaExpr, Tags: [{ name: "Action", value: "Eval" }], Timestamp: 1797081722459
           }));
           const envPtr = writeStr(JSON.stringify({
-            Process: { Id: "ci-proc", Owner: "ci-owner", Module: "ci-mod", Tags: [{ name: "Name", value: "ConnectAO" }, { name: "Module", value: "ci-mod" }] }
+            Process: {
+              Id: "ci-proc",
+              Owner: "ci-owner",
+              Module: "ci-mod",
+              Tags: [
+                { name: "Name", value: "ConnectAO" },
+                { name: "Module", value: "ci-mod" },
+                { name: "Authority", value: "ci-owner" }
+              ]
+            }
           }));
           const t0 = Date.now();
           const resJson = readStr(inst.exports.handle(msgPtr, envPtr));
