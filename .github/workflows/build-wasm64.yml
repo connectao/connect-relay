@@ -75,7 +75,9 @@ jobs:
             emcc $LUA_PURE_FLAGS -c "$f" -o "${f%.c}.o"
           done
           emar rcs /tmp/liblua_pure.a *.o
-          /emsdk/upstream/bin/llvm-nm /tmp/liblua_pure.a | grep -q luaopen_bit32
+          LUA_NM=$(/emsdk/upstream/bin/llvm-nm /tmp/liblua_pure.a)
+          echo "$LUA_NM" | grep -F "luaopen_bit32"
+          test -n "$(echo "$LUA_NM" | grep -F "luaopen_bit32")"
 
           # 1b. Pure-WASI stubs for unused POSIX/Emscripten env imports (zero env.* imports in HyperBEAM!)
           cat <<'EOF' > /tmp/wasi_stubs.c
