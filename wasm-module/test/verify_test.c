@@ -66,7 +66,7 @@ int main(void) {
     "assert(cc.sha256('abc') == 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad')\n"
     "assert(cc.sha256(string.rep('a', 55)) == '9f4390f8d30c2dd92ec9f095b65e2b9ae9b0a925a5258e241c9f1e910f734318')\n"
     "assert(cc.sha256('abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq') == '248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1')\n"
-    "assert(cc.sha256(string.rep('a', 63)) == '78844c549257825a2705158c3737126e15e1c2b2f59326829524089e3c6b273c')\n"
+    "assert(cc.sha256(string.rep('a', 63)) == '7d3e74a05d7db15bce4ad9ec0658ea98e3f06eeecf16b4c6fff2da457ddc2f34')\n"
     "assert(cc.sha256(string.rep('a', 64)) == 'ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb')\n"
   );
   if (rc1 != LUA_OK) {
