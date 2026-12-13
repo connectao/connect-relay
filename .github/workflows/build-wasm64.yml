@@ -153,7 +153,7 @@ jobs:
           cat SHA256SUMS.txt
 
           # Verify pure-WASI HyperBEAM compatibility (zero asyncify/weavedrive/JS throw_longjmp)
-          node -e "
+          node --experimental-wasm-memory64 -e "
             const fs = require('fs');
             const buf = fs.readFileSync('ConnectAO-v3.5-wasm64.wasm');
             const mod = new WebAssembly.Module(buf);
